@@ -6,8 +6,17 @@
 
 ## Download
 
-Download **[`seedbank-1.0.0-mpc.zip`](https://github.com/Echoscape/seedbank/raw/main/download/seedbank-1.0.0-mpc.zip)** (also in the [`download`](download/) folder). Unzip it and copy the
-`ECHOSCAPE - VST - Seedbank` folder into **VST2 Plugins** on your MPC drive.
+### Seedbank 1.0.0: one zip per platform
+
+| File | For |
+|---|---|
+| [Seedbank-1.0.0-MPC-Gen1.zip](releases/Seedbank-1.0.0-MPC-Gen1.zip) | MPC standalone, 32-bit models (Live, Live II, One, X, Key 61, Force) |
+| [Seedbank-1.0.0-MPC-Gen2.zip](releases/Seedbank-1.0.0-MPC-Gen2.zip) | MPC standalone, 64-bit models (Live 3, One gen2 and newer) |
+| [Seedbank-1.0.0-Windows-VST3.zip](releases/Seedbank-1.0.0-Windows-VST3.zip) | Windows 64-bit DAWs, VST3 |
+| [Seedbank-1.0.0-Windows-CLAP.zip](releases/Seedbank-1.0.0-Windows-CLAP.zip) | Windows 64-bit DAWs, CLAP |
+
+Each zip has an INSTALL.txt. Not sure which MPC zip you need? Install from the ECHOSCAPE Plugin Store, which works on every model.
+The Windows versions use your DAW's standard parameter controls (no custom screen).
 
 ## Demos
 
@@ -104,7 +113,6 @@ several ideas, save each one as a program.
 | F3 | SETUP | Genre, visual, run, pads, latch, lock key, output |
 
 The sub-pages show a smaller copy of the screen and a ROLL button too.
-
 
 ## Honest notes
 
