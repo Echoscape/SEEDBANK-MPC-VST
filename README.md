@@ -125,7 +125,7 @@ several ideas, save each one as a program.
 - **Test host warnings:** the SDK's host test warns that sound continues after all-notes-off.
   That's expected when it plays all the time, because the pattern keeps playing; voices are released, and
   any held pad keys are cleared unless Latch is on. It also warns that the saved state changes
-  between saves; that's because the pixel screen keeps moving.
+  between saves; that's because the pixel pictures keep moving.
 
 ## Requirements
 
