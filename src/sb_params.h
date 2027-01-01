@@ -34,7 +34,8 @@ enum P {
     // read-only text for the info table (formatValue fills them in)
     kInfoName, kInfoSeed, kInfoKey, kInfoChords, kInfoPartBase,
     kPixBase = kInfoPartBase + kParts,
-    kNumParams = kPixBase + kPixW * kPixH
+    kBeat = kPixBase + kPixW * kPixH,     // read-only: 0 = stopped, 1-8 = beat of the two bars on the screen
+    kNumParams
 };
 
 inline const char* partName(int p) { static const char* n[] = { "Lead", "Chords", "Bass", "Texture", "Drums" }; return n[p < 0 ? 0 : (p > 4 ? 4 : p)]; }
@@ -59,13 +60,13 @@ inline void registerParams(mpc::Plugin& pl)
     add(boolParam("prev", "Prev", false));
     add(boolParam("next", "Next", false));
     add(boolParam("play", "Play", true));
-    add(choiceParam("run", "Run", { "Always", "Transport", "Pad Hold" }, 0));
+    add(choiceParam("run", "Run", { "All the Time", "With the MPC", "Pad Hold" }, 1));
     add(choiceParam("pads", "Pads", { "Transpose", "Off" }, 0));
     add(boolParam("latch", "Latch", true));
     add(boolParam("lockkey", "Lock Key", false));
     add(floatParam("density", "Density", 0, 1, 0.5f));
     add(floatParam("swing", "Swing", 0, 1, 0.0f));
-    add(choiceParam("visual", "Visual", { "Auto", "Life", "Rain", "Bars", "Tunnel", "Roll", "Scope", "Dust", "Steps" }, 0));
+    add(choiceParam("visual", "Visual", { "Parts Map", "Life", "Rain", "Bars", "Tunnel", "Roll", "Scope", "Dust", "Steps" }, 0));
     add(intParam("keyshift", "Key Shift", -12, 12, 0, "st"));
     add(boolParam("drumson", "Drums On", true));
     char id[32], nm[48];
@@ -101,6 +102,7 @@ inline void registerParams(mpc::Plugin& pl)
             std::snprintf(id, sizeof id, "px%d_%d", x, y); std::snprintf(nm, sizeof nm, "Px %d %d", x, y);
             ro(intParam(id, nm, 0, 5, 0));
         }
+    ro(intParam("beat", "Beat", 0, 8, 0));
 }
 
 } // namespace sb

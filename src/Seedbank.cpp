@@ -36,7 +36,7 @@ public:
         i.name = "Seedbank";
         i.vendor = "ECHOSCAPE";
         i.uniqueId = MPC_FOURCC('E', 'z', 'f', 'E');   // == plugin.json "uid"
-        i.version = 1000;
+        i.version = 1100;
         i.isInstrument = true;
         i.numInputs = 0; i.numOutputs = 2;
         return i;
@@ -83,17 +83,21 @@ public:
         const int n = ctx.numFrames;
         for (int i = 0; i < n; ++i) L[i] = 0.0f;
         if (R != L) for (int i = 0; i < n; ++i) R[i] = 0.0f;
-        const bool playing = ctx.transport.playing && ctx.transport.ppqValid;
+        const bool playing = ctx.transport.playing;
         const double bpm = ctx.transport.tempoValid ? ctx.transport.bpm : 120.0;
+        // playing without a song position: count the beats ourselves, so the idea still starts and stops with the MPC
+        const double ppq = ctx.transport.ppqValid ? ctx.transport.ppqPos : ownBeat_;
+        ownBeat_ = playing ? ppq + n * bpm / (60.0 * sampleRate()) : 0.0;
+        live_.store(true, std::memory_order_relaxed);
         if (R == L)
         {
             static thread_local float tmp[8192]; const int m = std::min(n, 8192);
             for (int i = 0; i < m; ++i) tmp[i] = 0;
-            engine_->process(L, tmp, m, pv_, bpm, ctx.transport.ppqPos, playing, ctx.midi, ctx.numMidiEvents);
+            engine_->process(L, tmp, m, pv_, bpm, ppq, playing, ctx.midi, ctx.numMidiEvents);
             for (int i = 0; i < m; ++i) L[i] = 0.5f * (L[i] + tmp[i]);
             return;
         }
-        engine_->process(L, R, n, pv_, bpm, ctx.transport.ppqPos, playing, ctx.midi, ctx.numMidiEvents);
+        engine_->process(L, R, n, pv_, bpm, ppq, playing, ctx.midi, ctx.numMidiEvents);
     }
 
     bool formatValue(int index, float plain, std::string& out) override
@@ -112,6 +116,12 @@ public:
             }
             else if (index == kInfoChords) out = textChords_;
             else out = textPart_[index - kInfoPartBase];
+            return true;
+        }
+        if (index == kBeat)
+        {
+            static const char* const waiting[] = { "Stopped", "Press play, or hold a pad", "Hold a pad to play" };
+            out = plain >= 0.5f ? "Playing" : (!getBool(kPlay) ? "Switched off" : waiting[getInt(kRun)]);
             return true;
         }
         if (index >= kPixBase) { std::snprintf(t, sizeof t, "%d", (int)std::lround(plain)); out = t; return true; }
@@ -162,10 +172,10 @@ private:
         if (applyParams)
         {
             const FxSet& f = I->fx;
-            set(kDelayMix, f.delayMix); set(kDelayTime, (float)f.delayTime); set(kDelayFb, f.delayFb); set(kReverbMix, f.reverbMix); set(kReverbSize, f.reverbSize);
-            set(kChorus, f.chorus); set(kCrush, f.crush); set(kPump, f.pump); set(kWobble, f.wobble); set(kDrive, f.drive); set(kLofi, f.lofi); set(kSwing, f.swing);
-            for (int p = 0; p < kParts; ++p) { set(kEchoBase + p, f.echo[p]); set(kSpaceBase + p, f.space[p]); set(kToneBase + p, 0.5f); set(kLengthBase + p, 0.5f); }
-            for (int p = 0; p < 4; ++p) set(kOctBase + p, 0);
+            change(kDelayMix, f.delayMix); change(kDelayTime, (float)f.delayTime); change(kDelayFb, f.delayFb); change(kReverbMix, f.reverbMix); change(kReverbSize, f.reverbSize);
+            change(kChorus, f.chorus); change(kCrush, f.crush); change(kPump, f.pump); change(kWobble, f.wobble); change(kDrive, f.drive); change(kLofi, f.lofi); change(kSwing, f.swing);
+            for (int p = 0; p < kParts; ++p) { change(kEchoBase + p, f.echo[p]); change(kSpaceBase + p, f.space[p]); change(kToneBase + p, 0.5f); change(kLengthBase + p, 0.5f); }
+            for (int p = 0; p < 4; ++p) change(kOctBase + p, 0);
         }
         { std::lock_guard<std::mutex> lk(seedMutex_); seeds_ = s; }
         // swap into the engine; free the old idea once no process() call can still be using it
@@ -179,7 +189,6 @@ private:
             delete old;
         }
         updateTexts();
-        visual_ = I->visual;
         lifeClear_ = true;
     }
     void updateTexts()
@@ -199,7 +208,7 @@ private:
             else textPart_[p] = std::string(engineName(P.patch.engine)) + "  ·  " + P.patName;
         }
         tick_ += 0.0137f; if (tick_ > 0.9f) tick_ = 0.0f;
-        for (int i = kInfoName; i < kPixBase; ++i) setNormalised(i, tick_ + 0.001f * (float)(i - kInfoName));
+        for (int i = kInfoName; i < kPixBase; ++i) { setNormalised(i, tick_ + 0.001f * (float)(i - kInfoName)); moved_[i] = true; }
     }
     void pushHistory(const Seeds& s)
     {
@@ -240,7 +249,7 @@ private:
         Seeds s; { std::lock_guard<std::mutex> lk(seedMutex_); s = seeds_; }
         s.snd[p] = (uint32_t)rng_(); s.pat[p] = (uint32_t)rng_(); s.edited = true;
         installIdea(s, false, true);
-        set(kEchoBase + p, cur_->fx.echo[p]); set(kSpaceBase + p, cur_->fx.space[p]);
+        change(kEchoBase + p, cur_->fx.echo[p]); change(kSpaceBase + p, cur_->fx.space[p]);
         pushHistory(s);
     }
     void goHistory(int dir)
@@ -250,6 +259,25 @@ private:
         histPos_ = np;
         installIdea(hist_[(size_t)np], true, false);
     }
+
+    // Set a parameter ourselves. The MPC redraws it only when it is told (tellHost, worker thread).
+    void change(int i, float plain) { if (get(i) != plain) { set(i, plain); moved_[i] = true; } }
+    void tellHost()
+    {
+        for (int i = 0; i < kNumParams && !quit_.load(); ++i) if (moved_[i]) { moved_[i] = false; notifyHostParameterChanged(i); }
+    }
+    // The MPC sends one tap on a button as two presses, 30-140 ms apart: the second one is ignored.
+    bool tapped(int button, int parameter)
+    {
+        if (!getBool(parameter)) return false;
+        change(parameter, 0);
+        const auto now = std::chrono::steady_clock::now();
+        const bool fresh = now - lastTap_[button] > std::chrono::milliseconds(250);
+        lastTap_[button] = now;
+        return fresh;
+    }
+    // Making an idea takes the MPC a moment, and the second press arrives meanwhile: count the quiet time from the end.
+    void done(int button) { lastTap_[button] = std::chrono::steady_clock::now(); }
 
     // ------------------------------------------------------------------ worker
     void workerMain()
@@ -268,16 +296,17 @@ private:
                 pushHistory(s);
                 lastGenre_ = genreSeen = getInt(kGenre); genreSince = now();
             }
-            if (getBool(kRoll)) { set(kRoll, 0); doRoll(); }
-            if (getBool(kMutate)) { set(kMutate, 0); doMutate(); }
-            if (getBool(kPrev)) { set(kPrev, 0); goHistory(-1); }
-            if (getBool(kNext)) { set(kNext, 0); goHistory(+1); }
-            for (int p = 0; p < kParts; ++p) if (getBool(kDiceBase + p)) { set(kDiceBase + p, 0); doDice(p); }
+            if (tapped(0, kRoll)) { doRoll(); done(0); }
+            if (tapped(1, kMutate)) { doMutate(); done(1); }
+            if (tapped(2, kPrev)) { goHistory(-1); done(2); }
+            if (tapped(3, kNext)) { goHistory(+1); done(3); }
+            for (int p = 0; p < kParts; ++p) if (tapped(4 + p, kDiceBase + p)) { doDice(p); done(4 + p); }
             // a new genre rolls a new idea once the choice has settled (not while a project loads)
             const int g = getInt(kGenre);
             if (g != genreSeen) { genreSeen = g; genreSince = now(); }
             else if (g != lastGenre_ && now() - genreSince > std::chrono::milliseconds(300)) { lastGenre_ = g; doRoll(); }
             if (now() - lastFrame >= std::chrono::milliseconds(80)) { lastFrame = now(); drawFrame(); }
+            if (live_.load(std::memory_order_relaxed)) tellHost();
             std::this_thread::sleep_for(std::chrono::milliseconds(15));
         }
     }
@@ -288,8 +317,8 @@ private:
     float fade_[W * H] = { 0 };
     struct Dust { float x, y, vx, vy; int c; float life; };
     std::vector<Dust> dust_;
-    uint32_t ringR_ = 0; double lastLifeTick_ = -1; int frame_ = 0; bool lifeClear_ = true; int visual_ = 1;
-    int lastColor_ = 1;
+    uint32_t ringR_ = 0; double lastLifeTick_ = -1; int frame_ = 0; bool lifeClear_ = true;
+    int lastColor_ = 1, lastWhy_ = -1;
 
     static int colorOf(int part) { return part + 1; }   // 1 lead pink, 2 chords cyan, 3 bass amber, 4 texture lime, 5 drums white
     static int colX(int pitch) { return std::max(0, std::min(W - 1, (pitch - 36) * W / 60)); }
@@ -298,7 +327,7 @@ private:
     void drawFrame()
     {
         ++frame_;
-        int mode = getInt(kVisual); if (mode == 0) mode = visual_;
+        const int mode = getInt(kVisual);
         // drain the note feed
         struct N { int part, pitch, vel; };
         N notes[64]; int nn = 0;
@@ -313,6 +342,7 @@ private:
         auto setp = [&](int x, int y, int c) { if (x >= 0 && x < W && y >= 0 && y < H) px_[y * W + x] = (uint8_t)c; };
         switch (mode)
         {
+            case 0: drawMap(setp); break;
             case 1:   // LIFE
             {
                 for (int i = 0; i < nn; ++i)
@@ -453,13 +483,42 @@ private:
                 break;
             }
         }
-        if (!run && mode != 1 && mode != 7 && mode != 6 && mode != 8)
+        if (!run && mode != 0 && mode != 1 && mode != 7 && mode != 6 && mode != 8)
         {
             // idle: slow sparkle so the screen never looks dead
             for (int k = 0; k < 3; ++k) setp((int)(rng_() % W), (int)(rng_() % H), 1 + (int)(rng_() % 5));
         }
         for (int i = 0; i < W * H; ++i)
-            if (px_[i] != shown_[i]) { shown_[i] = px_[i]; setNormalised(kPixBase + i, (float)px_[i] / 5.0f); }
+            if (px_[i] != shown_[i]) { shown_[i] = px_[i]; setNormalised(kPixBase + i, (float)px_[i] / 5.0f); if (mode == 0) moved_[kPixBase + i] = true; }
+        const int why = getInt(kRun) * 2 + (getBool(kPlay) ? 1 : 0);
+        if (why != lastWhy_) { lastWhy_ = why; moved_[kBeat] = true; }      // the words beside the beat bar
+        change(kBeat, run ? (float)(1 + ((int)std::floor(tick / kTPB) % 8 + 8) % 8) : 0.0f);
+    }
+
+    // The notes each part plays in the first two bars, one sixteenth per column. It only changes with the idea, so it
+    // costs the MPC's screen nothing while playing; the beat bar under it does the moving.
+    template <typename Set> void drawMap(Set setp)
+    {
+        static const int top[kParts] = { 0, 3, 5, 7, 9 }, rows[kParts] = { 3, 2, 2, 2, 3 };
+        const float dens = get(kDensity);
+        for (int p = 0; p < kParts; ++p)
+        {
+            const Part& P = cur_->part[p];
+            if (!P.on || getBool(kMuteBase + p) || (p == 4 && !getBool(kDrumsOn))) continue;
+            int lo = 127, hi = -127;
+            for (const Ev& e : P.ev) { const int h = height(p, e); lo = std::min(lo, h); hi = std::max(hi, h); }
+            for (const Ev& e : P.ev)
+            {
+                if (e.prio > dens) continue;
+                const int up = p == 4 ? height(p, e) : (hi > lo ? (height(p, e) - lo) * (rows[p] - 1) / (hi - lo) : 0);
+                for (int t = e.tick; t < 2 * kBar; t += std::max(1, P.loop)) setp(t / 6, top[p] + rows[p] - 1 - up, colorOf(p));
+            }
+        }
+    }
+    static int height(int part, const Ev& e)
+    {
+        if (part == 4) return e.a == Drums::Kick ? 0 : ((e.a == Drums::HatC || e.a == Drums::HatO) ? 2 : 1);
+        return e.a + 12 * e.oct;
     }
 
     std::unique_ptr<Engine> engine_, scratch_;
@@ -474,6 +533,10 @@ private:
     std::mt19937_64 rng_;
     std::string textName_, textSeed_, textKey_, textChords_, textPart_[kParts];
     float tick_ = 0;
+    double ownBeat_ = 0;                                                    // audio thread
+    bool moved_[kNumParams] = {};                                           // worker thread: changed here, the MPC not told yet
+    std::chrono::steady_clock::time_point lastTap_[4 + kParts] = {};
+    std::atomic<bool> live_{ false };                                       // the MPC has started calling process()
     std::thread worker_;
 };
 

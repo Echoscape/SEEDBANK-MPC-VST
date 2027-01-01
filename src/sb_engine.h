@@ -71,7 +71,7 @@ public:
         if (note < 0 || note > 127) return;
         if (!held_[note]) { held_[note] = true; ++heldCount_; }
         padPc_ = note % 12;
-        if (heldCount_ == 1 && runMode_ == 2 && !playingNow_) { internalBeat_ = 0; haveT_ = false; }
+        if (heldCount_ == 1 && runMode_ != 0 && !playingNow_) { internalBeat_ = 0; haveT_ = false; }
     }
     void noteOff(int note)
     {
@@ -84,7 +84,10 @@ public:
     {
         inProcess.store(true); blockCount.fetch_add(1);
         const Idea* I = idea.load();
-        runMode_ = (int)std::lround(pv[kRun]); latch_ = pv[kLatch] >= 0.5f; playingNow_ = playing;
+        runMode_ = (int)std::lround(pv[kRun]); latch_ = pv[kLatch] >= 0.5f;
+        // the MPC was stopped: a pad that is still down (or whose note-off never came) must not keep the idea going
+        if (playingNow_ && !playing && runMode_ == 1) { for (bool& h : held_) h = false; heldCount_ = 0; if (!latch_) padPc_ = -1; }
+        playingNow_ = playing;
         for (int i = 0; i < nMidi; ++i)
         {
             const uint8_t st = midi[i].data[0] & 0xF0;
@@ -238,7 +241,7 @@ private:
         bool run = false; double b0;
         switch (runMode_)
         {
-            case 1: run = play && playing; b0 = hostBeat; break;
+            case 1: run = play && (playing || heldCount_ > 0); b0 = playing ? hostBeat : internalBeat_; break;   // MPC stopped: hold a pad to hear the idea
             case 2: run = play && heldCount_ > 0; b0 = playing ? hostBeat : internalBeat_; break;
             default: run = play; b0 = playing ? hostBeat : internalBeat_; break;
         }
